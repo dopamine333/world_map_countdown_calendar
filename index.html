@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>新港澳-倒數日曆</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+            z-index: 1;
+        }
+
+        /* 縮小標記尺寸以容納 64 個密集點位 */
+        .custom-marker {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-radius: 50%;
+            font-weight: bold;
+            color: white;
+            box-shadow: 0 0 5px rgba(0, 0, 0, 0.5);
+            transition: transform 0.2s;
+        }
+
+        .custom-marker:active {
+            transform: scale(0.9);
+        }
+
+        .marker-locked {
+            background-color: #9CA3AF;
+            border: 1.5px solid #fff;
+        }
+
+        .marker-unlocked {
+            background-color: #3B82F6;
+            border: 1.5px solid #fff;
+        }
+
+        .marker-unread {
+            background-color: #10B981;
+            border: 1.5px solid #fff;
+            animation: pulse-green 1.5s infinite;
+            z-index: 1001 !important;
+        }
+
+        .marker-current {
+            background-color: #EF4444;
+            border: 1.5px solid #fff;
+            animation: pulse 1.5s infinite;
+            z-index: 1000 !important;
+        }
+
+        .marker-destination {
+            background-color: #F59E0B;
+            border: 1.5px solid #fff;
+            font-size: 1rem;
+        }
+
+        @keyframes pulse {
+            0% {
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+            }
+
+            70% {
+                box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+            }
+
+            100% {
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+            }
+        }
+
+        @keyframes pulse-green {
+            0% {
+                box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+            }
+
+            70% {
+                box-shadow: 0 0 0 10px rgba(16, 185, 129, 0);
+            }
+
+            100% {
+                box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+            }
+        }
+
+        .ui-layer {
+            z-index: 1000;
+        }
+
+        .modal-layer {
+            z-index: 2000;
+        }
+
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .hide-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        .calendar-bg {
+            background-color: #E8E8E2;
+            background-image: url("data:image/svg+xml,%3Csvg width='100' height='100' viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23noise)' opacity='0.05'/%3E%3C/svg%3E");
+        }
+    </style>
+</head>
+
+<body class="overflow-hidden bg-gray-100">
+
+    <div class="fixed top-0 left-0 right-0 p-4 ui-layer pointer-events-none flex justify-between items-start">
+        <div class="bg-white/90 backdrop-blur-sm rounded-xl shadow-lg p-4 pointer-events-auto max-w-xs">
+            <h1 class="text-lg font-bold text-gray-800 mb-1">新港澳-倒數日曆</h1>
+            <p class="text-xs text-gray-600" id="status-text">載入中...</p>
+            <div class="mt-2 h-2 w-full bg-gray-200 rounded-full overflow-hidden">
+                <div id="progress-bar" class="h-full bg-blue-500 transition-all duration-500" style="width: 0%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 測試按鈕，此版本移除了 hidden 讓你可以直接測試 -->
+    <div class="fixed bottom-6 left-4 ui-layer pointer-events-auto flex flex-col gap-2">
+        <button onclick="simulateAddDay()"
+            class="bg-indigo-600 text-white px-3 py-2 rounded-lg shadow-lg text-xs font-medium hover:bg-indigo-700 transition">
+            <i class="fa-solid fa-forward-step mr-1"></i>測試: +1 天
+        </button>
+        <button onclick="resetApp()"
+            class="bg-red-500 text-white px-3 py-2 rounded-lg shadow-lg text-xs font-medium hover:bg-red-600 transition">
+            重置時間
+        </button>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="welcome-screen"
+        class="fixed inset-0 bg-white/80 backdrop-blur-md modal-layer flex items-center justify-center p-4 transition-opacity duration-300">
+        <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full text-center">
+            <div class="text-6xl mb-4">🧭</div>
+            <h2 class="text-2xl font-bold text-gray-800 mb-2">準備好出發了嗎？</h2>
+            <p class="text-gray-600 mb-6 text-left leading-relaxed text-sm">
+                這是一段為期 64 天的跳島與陸路旅程。<br>
+                從 <b>2026年5月2日</b> 起，我們將從台灣高雄出發，一路不搭飛機，沿著海岸線穿梭菲律賓、印尼、星馬泰越，最終於 <b>7月4日</b> 抵達澳門。<br><br>
+                每天都會解鎖一個城鎮的荒誕歷史檔案。
+            </p>
+            <button onclick="dismissWelcome()"
+                class="w-full bg-gray-800 text-white font-bold py-3 px-6 rounded-xl hover:bg-gray-900 transition shadow-lg">
+                進入地圖
+            </button>
+        </div>
+    </div>
+
+    <div id="info-modal"
+        class="fixed inset-0 bg-black/60 backdrop-blur-sm modal-layer flex items-center justify-center p-4 opacity-0 pointer-events-none transition-opacity duration-300">
+        <!-- 加入 onclick="handleModalClick(event)" 來偵測點擊位置 -->
+        <div class="calendar-bg w-full max-w-[360px] max-h-[85vh] flex flex-col shadow-2xl transform scale-95 transition-transform duration-300 relative"
+            id="modal-content-box" onclick="handleModalClick(event)">
+
+            <button onclick="closeModal()"
+                class="absolute -top-3 -right-3 bg-white text-gray-800 shadow-md rounded-full w-8 h-8 flex items-center justify-center z-50 hover:bg-gray-100 transition">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+
+            <!-- 已經移除原本的兩個實體 button 翻頁感應區，改用 JS 全局座標偵測，確保不會干擾上下滑動閱讀 -->
+
+            <div class="pt-8 pb-2 px-6 text-center flex-shrink-0">
+                <div class="text-[#967738] font-bold tracking-[0.3em] text-sm mb-2" id="modal-year">YEAR</div>
+                <div class="w-full h-px bg-gray-300 mb-4 relative">
+                    <div class="absolute inset-0 flex items-center justify-center">
+                        <span class="bg-[#E8E8E2] px-2 text-xs text-gray-400" id="modal-day-badge">當日主題</span>
+                    </div>
+                </div>
+                <h3 class="text-xl font-black text-gray-800 tracking-wide leading-snug" id="modal-title">主題名稱</h3>
+            </div>
+
+            <div class="flex justify-center items-center py-4 text-6xl drop-shadow-md flex-shrink-0" id="modal-icon">🚢
+            </div>
+
+            <div id="modal-scroll-area" class="px-6 pb-6 overflow-y-auto hide-scrollbar relative shrink">
+                <div class="text-gray-800 text-[15px] leading-[1.8] text-justify font-medium" id="modal-desc">
+                    故事內容...
+                </div>
+
+                <!-- 參考資料連結 (不再隱藏) -->
+                <a id="modal-source-link" href="#" target="_blank"
+                    class="mt-6 mb-2 inline-flex items-center text-sm font-bold text-[#967738] hover:text-yellow-600 transition">
+                    <i class="fa-solid fa-arrow-up-right-from-square mr-2"></i><span>參考歷史檔案</span>
+                </a>
+            </div>
+
+            <div
+                class="bg-white flex-shrink-0 flex justify-between items-center py-4 px-6 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
+                <div class="flex items-center gap-3">
+                    <div class="text-[52px] font-black text-[#2D3748] leading-none" id="modal-date-num">08</div>
+                    <div class="flex flex-col justify-center">
+                        <div class="text-xs font-bold tracking-wider text-gray-800" id="modal-weekday">星期一 MONDAY</div>
+                        <div class="text-[11px] text-gray-500 mt-0.5 font-medium" id="modal-lunar">旅程 第 1 天</div>
+                    </div>
+                </div>
+                <div class="border-l-2 border-[#967738] pl-4 flex flex-col items-center justify-center">
+                    <div class="text-2xl font-black text-[#967738] leading-none" id="modal-month-num">04</div>
+                    <div class="text-[10px] font-bold text-[#967738] tracking-widest mt-1" id="modal-month-en">APR</div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <div id="congrats-modal"
+        class="fixed inset-0 bg-black/60 backdrop-blur-md modal-layer flex items-center justify-center p-4 opacity-0 pointer-events-none transition-opacity duration-500">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 text-center relative overflow-hidden">
+            <div class="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10">
+            </div>
+            <div class="text-6xl mb-4 relative z-10 animate-bounce">🎰🎉</div>
+            <h2
+                class="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-orange-500 mb-2 relative z-10">
+                抵達澳門！</h2>
+            <p class="text-gray-700 font-medium mb-6 relative z-10 text-lg">
+                恭喜你完成了這 64 天、不搭飛機的歐亞板塊跳島大挑戰！<br>真實的暑假之旅即將展開，祝你旅途平安！
+            </p>
+            <button onclick="closeCongratsModal()"
+                class="relative z-10 bg-gradient-to-r from-yellow-400 to-orange-500 text-white font-bold py-3 px-8 rounded-full hover:shadow-lg transform hover:-translate-y-1 transition text-lg w-full">
+                太棒了！
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // --- 音效合成器 (Web Audio API) ---
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            return audioCtx;
+        }
+
+        // 1. 一般點擊音效
+        function playClick() {
+            const ctx = initAudio();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(600, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.05);
+            gain.gain.setValueAtTime(0.2, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.05);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.05);
+        }
+
+        // 2. 首次解鎖音效 
+        function playChime() {
+            const ctx = initAudio();
+            const baseFreq = 880;
+            const delay = 0.05;
+            const duration = 1.0;
+            [baseFreq, baseFreq * 1.25, baseFreq * 1.5].forEach((freq, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, ctx.currentTime);
+                const startTime = ctx.currentTime + (i * delay);
+                gain.gain.setValueAtTime(0, startTime);
+                gain.gain.linearRampToValueAtTime(0.2, startTime + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+                osc.start(startTime);
+                osc.stop(startTime + duration + 0.5);
+            });
+        }
+
+        // 3. 翻頁音效
+        function playPageFlip() {
+            const ctx = initAudio();
+            const duration = 0.1;
+            const bufferSize = ctx.sampleRate * duration;
+            const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1; // 產生白噪音
+            }
+            const noise = ctx.createBufferSource();
+            noise.buffer = buffer;
+
+            // 使用「帶通濾波」只留中高頻摩擦聲
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(600, ctx.currentTime);
+            filter.frequency.linearRampToValueAtTime(100, ctx.currentTime + duration);
+            filter.Q.value = 1.0;
+
+            const gain = ctx.createGain();
+            // 淡入 (Fade-in) 消除音爆
+            gain.gain.setValueAtTime(0, ctx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.15, ctx.currentTime + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration);
+
+            noise.connect(filter);
+            filter.connect(gain);
+            gain.connect(ctx.destination);
+            noise.start();
+        }
+        // --- 音效合成器結束 ---
+
+        // --- 路線與 64 天歷史故事資料庫 ---
+        const tripData = [
+            // 台灣與巴士海峽 (D1-D3)
+            { name: "高雄, 台灣", lat: 22.6273, lng: 120.3014, icon: "🍎", histYear: "1977", theme: "海上漂浮的蘋果派對", story: "一艘載滿美國蘋果的貨輪在高雄外海觸礁。當時蘋果是超級奢侈品，無數高雄市民聽聞後，瘋狂租竹筏甚至游出海，展開史無前例的『撈蘋果大賽』，警察吹哨根本沒人理。", link: "https://" },
+            { name: "東港, 台灣", lat: 22.4667, lng: 120.4497, icon: "🐟", histYear: "1940", theme: "把黑鮪魚當水雷打", story: "二戰期間，日本軍艦在東港外海雷達偵測到水下大量高速移動物體，以為遭到潛艦狼群攻擊。狂丟深水炸彈後，浮上來的是成千上百條黑鮪魚，讓海軍吃了一個月生魚片。", link: "https://" },
+            { name: "小琉球, 台灣", lat: 22.3411, lng: 120.3669, icon: "🔦", histYear: "1636", theme: "荷蘭人找不到洞窟", story: "荷蘭東印度公司為了討伐拉美島（小琉球）原住民，派軍隊登島。結果原住民全躲進烏鬼洞裡，荷蘭人因為太胖卡在洞口進不去，最後只能在洞口燒柴燻人，荒謬又殘忍。", link: "https://" },
+
+            // 菲律賓西海岸跳島 (D4-D14)
+            { name: "巴丹島, 菲律賓", lat: 20.4485, lng: 121.9708, icon: "🇬🇧", histYear: "1687", theme: "海盜的奇葩命名", story: "英國海盜威廉·丹皮爾登陸這裡時，受到當地人熱情款待並狂灌特製蘆葦酒。他喝醉後，大筆一揮把這裡三個島命名為：蒙茅斯公爵島、格拉夫頓公爵島和豬島。完全不按牌理出牌。", link: "https://" },
+            { name: "佬沃, 菲律賓", lat: 18.1960, lng: 120.5927, icon: "🚽", histYear: "1980", theme: "馬可仕的黃金馬桶", story: "獨裁總統馬可仕在自己的家鄉佬沃打造了奢華的行宮。據傳他因為極度害怕細菌，下令打造純金的馬桶，每次上廁所前還要保鑣先用酒精擦拭三遍，成為當地最荒唐的傳說。", link: "https://" },
+            { name: "維甘, 菲律賓", lat: 17.5706, lng: 120.3875, icon: "💌", histYear: "1945", theme: "為了愛情不轟炸", story: "二戰末期美軍準備炸平被日軍佔領的維甘古城。日軍指揮官高橋大佐因為愛上當地神父的私生女，為了保護愛人的家鄉，他答應不抵抗並連夜撤軍，讓這座西班牙古城奇蹟倖存。", link: "https://" },
+            { name: "聖費爾南多, 菲律賓", lat: 16.6159, lng: 120.3167, icon: "🦯", histYear: "1898", theme: "瞎子帶路的革命軍", story: "菲律賓革命期間，一支游擊隊試圖夜襲西班牙軍營。為了不迷路，他們居然找了一位瞎子乞丐帶路，理由是『他平時摸黑走路最熟』。結果瞎子真的把他們精準帶到軍營後門。", link: "https://" },
+            { name: "馬尼拉, 菲律賓", lat: 14.5995, lng: 120.9842, icon: "🪙", histYear: "1603", theme: "明朝官員尋找金山", story: "三名大明朝的太監跑來馬尼拉，跟西班牙總督說皇帝聽說這裡有一座『金銀山』，要來考察。西班牙人嚇壞了，以為大明要派兵來打，結果引發了嚴重的恐慌與大屠殺。", link: "https://" },
+            { name: "蘇比克灣, 菲律賓", lat: 14.7937, lng: 120.2520, icon: "🌋", histYear: "1991", theme: "被火山逼退的超級艦隊", story: "美軍在蘇比克灣擁有海外最大海軍基地。菲律賓參議院吵了幾十年都趕不走他們。結果皮納土波火山突然爆發，一公尺厚的火山灰直接把基地壓垮，美軍無奈只能打包走人。", link: "https://" },
+            { name: "民都洛, 菲律賓", lat: 13.2384, lng: 120.8931, icon: "🥸", histYear: "1944", theme: "假扮雜貨商的間諜", story: "日軍間諜小野田為了刺探美軍情報，在島上開了一間雜貨店。結果他因為賣東西太公道、為人太和善，竟然被當地村民推舉為『年度優良鎮民』，讓他每天在台上領獎時冷汗直流。", link: "https://" },
+            { name: "科隆, 菲律賓", lat: 11.9984, lng: 120.2003, icon: "🤿", histYear: "1944", theme: "美軍轟炸出潛水勝地", story: "美軍航空母艦起飛的轟炸機，在這裡炸沉了一整支隱藏的日本補給艦隊。幾十年後，這些散落海底、長滿珊瑚的巨大戰艦，意外讓這個默默無聞的小鎮變成了世界級的沉船潛水聖地。", link: "https://" },
+            { name: "愛妮島, 菲律賓", lat: 11.1819, lng: 119.3888, icon: "🎬", histYear: "1980", theme: "為了拍電影建的假村莊", story: "好萊塢為了拍攝越戰電影，在這裡建了一個極度逼真的越南村莊佈景。電影拍完後劇組直接落跑，當地居民看這房子蓋得比自家還堅固，乾脆直接搬進去住，形成奇妙的『越南風菲律賓村』。", link: "https://" },
+            { name: "公主港, 菲律賓", lat: 9.7392, lng: 118.7353, icon: "🐊", histYear: "1944", theme: "鱷魚比日軍還可怕", story: "日軍被迫撤退到當地的沼澤地帶時，遭遇了史上最可怕的『敵人』。數以百計的鹹水鱷因為血腥味被吸引過來，據生還者描述，那晚沼澤裡全是日軍的慘叫與鱷魚咬碎骨頭的聲音。", link: "https://" },
+            { name: "巴拉巴克, 菲律賓", lat: 7.9863, lng: 117.0628, icon: "🦌", histYear: "1970", theme: "鼠鹿被當成神仙", story: "島上特有的極小體型『鼠鹿』，曾經被外來的迷信盜獵者認為是山神化身。他們抓到鼠鹿後不敢殺，反而每天供奉白米跟香菸，最後鼠鹿因為吃了太多菸草而中毒死亡。", link: "https://" },
+
+            // 婆羅洲與印尼群島 (D15-D24)
+            { name: "古達, 馬來西亞", lat: 6.8833, lng: 116.8167, icon: "🔥", histYear: "1881", theme: "英國人建都卻被海盜燒了", story: "英國北婆羅洲公司風風光光地在這裡建立第一個首府。結果才剛蓋好總督府，當地海盜覺得這建築太顯眼了，趁著半夜直接一把火把整個首都燒個精光，英國人只好摸摸鼻子遷都。", link: "https://" },
+            { name: "亞庇, 馬來西亞", lat: 5.9804, lng: 116.0735, icon: "🏢", histYear: "1946", theme: "整個城市只剩三棟建築", story: "二戰末期，盟軍為了把日軍趕走，對亞庇進行了無差別地毯式轟炸。戰爭結束後，市民回到市區一看，整座城市竟然只剩下鐘樓、郵局跟一棟破爛的福利署還站著，堪稱奇蹟。", link: "https://" },
+            { name: "納閩島, 馬來西亞", lat: 5.2831, lng: 115.2308, icon: "🏴‍☠️", histYear: "1846", theme: "海盜把英國海軍當肥羊", story: "英國剛把納閩割讓為殖民地，派了皇家海軍來巡邏。結果當地的伊班族海盜根本不認識英國國旗，以為那是滿載貨物的大肥羊商船，竟然划著小木舟拿著大砍刀去打劫皇家軍艦。", link: "https://" },
+            { name: "斯里巴加灣, 汶萊", lat: 4.9031, lng: 114.9398, icon: "🗺️", histYear: "1962", theme: "叛軍因為沒帶地圖迷路", story: "汶萊叛軍策劃了一場震驚世界的政變，準備攻佔蘇丹皇宮。結果這批從鄉下被招募來的年輕叛軍根本沒來過首都，出發時也沒人帶地圖，最後在市區迷路了一整晚，政變宣告失敗。", link: "https://" },
+            { name: "美里, 馬來西亞", lat: 4.4148, lng: 114.0089, icon: "🛢️", histYear: "1910", theme: "第一口油井是木頭搭的", story: "殼牌公司在這裡發現了石油，但因為物資極度缺乏，工程師竟然用當地的叢林木頭和藤蔓，硬生生搭出了一座近30公尺高的鑽油井『老婦人』，而且還真的成功抽出油來！", link: "https://" },
+            { name: "古晉, 馬來西亞", lat: 1.5533, lng: 110.3592, icon: "👑", histYear: "1841", theme: "英國冒險家意外當上國王", story: "英國探險家詹姆士·布魯克開著一艘破船來到這裡，剛好遇到當地叛亂。他隨手開了幾砲幫汶萊蘇丹平亂，蘇丹為了報答，竟然直接把砂拉越割給他，讓他成了一國之君『白人拉者』。", link: "https://" },
+            { name: "坤甸, 印尼", lat: -0.0263, lng: 109.3425, icon: "📜", histYear: "1777", theme: "廣東客家人建立的共和國", story: "一群來婆羅洲挖金礦的廣東客家人，因為受不了當地海盜與幫派，決定自己組建軍隊。最後他們竟然成立了亞洲歷史上第一個共和國『蘭芳共和國』，甚至還推舉了大總長。", link: "https://" },
+            { name: "邦加島, 印尼", lat: -1.8540, lng: 106.1086, icon: "🩺", histYear: "1942", theme: "護士在海灘上的奇蹟生還", story: "一艘載滿澳洲護士的船被日軍擊沉，倖存者游到邦加島。日軍在海灘上對她們進行處決，護士薇薇安被子彈擊中腰部後裝死，最後竟然在叢林裡奇蹟般地存活下來並指控了這場暴行。", link: "https://" },
+            { name: "巨港, 印尼", lat: -2.9909, lng: 104.7566, icon: "⚔️", histYear: "1397", theme: "海盜陳祖義當上土皇帝", story: "廣東潮州的海盜陳祖義逃到巨港後，竟然憑藉著狠勁，在這裡自立為王，成了稱霸麻六甲海峽的土皇帝。直到明朝派鄭和下西洋，才順手用計把他活捉回北京斬首。", link: "https://" },
+            { name: "巴淡島, 印尼", lat: 1.0456, lng: 104.0305, icon: "📺", histYear: "1990", theme: "走私電視的黃金年代", story: "因為距離新加坡只有45分鐘船程，這裡成了最大的走私天堂。最誇張的時候，半夜的海面上全是載滿映像管電視機與免稅菸酒的高速快艇，連海警的船都沒他們跑得快。", link: "https://" },
+
+            // 新加坡與馬來西亞西海岸 (D25-D43)
+            { name: "樟宜, 新加坡", lat: 1.3644, lng: 103.9915, icon: "💣", histYear: "1942", theme: "英軍的大砲裝錯方向", story: "英軍在樟宜沿岸安裝了口徑驚人的巨砲，準備迎擊從海上來的日軍艦隊。結果日軍根本不講武德，直接騎著腳踏車從馬來亞叢林陸路殺進來，這些巨砲因為無法向後轉，變成一堆廢鐵。", link: "https://" },
+            { name: "新加坡市區", lat: 1.2903, lng: 103.8520, icon: "🧨", histYear: "1915", theme: "駐軍因為沒放假而造反", story: "駐守新加坡的印度士兵聽信謠言，以為英國要把他們派去打土耳其（同為穆斯林），加上農曆新年長官竟然不給放假。結果這群士兵直接武裝叛變，在市區狂歡式地掃射了三天。", link: "https://" },
+            { name: "新山, 馬來西亞", lat: 1.4927, lng: 103.7414, icon: "🚲", histYear: "1942", theme: "日軍騎腳踏車攻城", story: "日軍將領山下奉文為了快速推進，沒收了當地所有的腳踏車。數萬名日軍就這樣『踩著鐵馬』，輪胎爆了就直接用金屬鋼圈在柏油路上騎，發出的巨響讓英軍以為是坦克來了而嚇得投降。", link: "https://" },
+            { name: "居鑾, 馬來西亞", lat: 2.0251, lng: 103.3188, icon: "🦇", histYear: "1942", theme: "蝙蝠比飛機還多", story: "日軍佔領居鑾後，徵用了當地的醫院。結果這裡附近的蝙蝠多到離譜，每天傍晚幾十萬隻蝙蝠出洞，雷達螢幕上密密麻麻，讓日軍防空部隊天天警報大作，以為盟軍來轟炸了。", link: "https://" },
+            { name: "峇株巴轄, 馬來西亞", lat: 1.8548, lng: 102.9325, icon: "🍌", histYear: "1945", theme: "用香蕉換手榴彈", story: "二戰結束後，當地的抗日游擊隊走出叢林。因為嚴重缺乏物資，他們竟然在市集上公然擺攤，用繳獲的日軍手榴彈跟子彈，跟當地農民交換香蕉跟木瓜來吃。", link: "https://" },
+            { name: "麻坡, 馬來西亞", lat: 2.0442, lng: 102.5689, icon: "🚂", histYear: "1887", theme: "為了蓋鐵路買二手火車", story: "麻坡蘇丹去歐洲考察後，吵著也要在自己的小鎮蓋鐵路。為了解省成本，他跑去買了一台英國淘汰的二手小火車。這條『麻坡鐵路』全長只有幾公里，火車跑得比水牛還慢。", link: "https://" },
+            { name: "馬六甲, 馬來西亞", lat: 2.1896, lng: 102.2501, icon: "🪞", histYear: "1511", theme: "葡萄牙人一面鏡子騙走整座城", story: "葡萄牙艦隊抵達時，將軍拿出一面歐洲製的玻璃鏡子送給蘇丹。蘇丹這輩子沒看過這麼清晰的自己，高興得不可開交，竟然答應讓葡萄牙人建立軍事要塞，最後導致王國滅亡。", link: "https://" },
+            { name: "波德申, 馬來西亞", lat: 2.5228, lng: 101.7958, icon: "⛏️", histYear: "1860", theme: "為了搶錫礦挖斷河道", story: "當地發現豐富的錫礦後，兩大華人幫派為了搶水洗礦，竟然各自帶人去改道河流。結果東挖西挖，直接把波德申的地下水層挖破，導致整個市鎮淹水三個月。", link: "https://" },
+            { name: "巴生, 馬來西亞", lat: 3.0449, lng: 101.4455, icon: "⚔️", histYear: "1867", theme: "兩大黑幫為收過路費打仗", story: "義興跟海山兩大華人私會黨，為了爭奪巴生河的『收過路費』權利，竟然爆發了長達八年的內戰。雙方甚至還各自引進了西洋大砲，把馬來西亞的內河打成了海戰現場。", link: "https://" },
+            { name: "吉隆坡, 馬來西亞", lat: 3.1390, lng: 101.6869, icon: "🌊", histYear: "1881", theme: "被火燒又被水淹的雙災之城", story: "吉隆坡原本全是茅草屋。1881年初，一場大火把整座城市燒個精光；居民剛把茅草屋重蓋好，年底又來了一場百年大水災，把房子全沖走。英國官員崩潰下令：以後全部給我用磚頭蓋！", link: "https://" },
+            { name: "瓜拉雪蘭莪, 馬來西亞", lat: 3.3361, lng: 101.2501, icon: "🐒", histYear: "1970", theme: "猴子偷走官員的公事包", story: "皇家山上的銀葉猴非常囂張。曾有一名來視察的州政府高級官員，在吃午餐時，裝滿機密文件的公事包被猴子當成食物偷走，甚至被帶到樹冠上撕成碎片撒滿一地。", link: "https://" },
+            { name: "適耕莊, 馬來西亞", lat: 3.5042, lng: 101.1039, icon: "🍚", histYear: "1960", theme: "為了躲避查緝把米藏在床底", story: "這裡被稱為魚米之鄉。早年政府嚴格實施糧食管制，農民不能私自賣米。為了偷偷賣給黑市，村民們發明了各種機關，把幾十包大米藏在床底下、天花板上，甚至棺材裡。", link: "https://" },
+            { name: "安順, 馬來西亞", lat: 4.0259, lng: 101.0213, icon: "🗼", histYear: "1885", theme: "為了看傾斜度而蓋的斜塔", story: "富商承包建造了這座蓄水塔。結果因為當地土質太鬆軟，水塔建好注水後就開始傾斜。政府不敢用，它卻意外變成觀光景點，號稱『東方比薩斜塔』，荒謬的是大家來這只為了看它有多斜。", link: "https://" },
+            { name: "邦咯島, 馬來西亞", lat: 4.2200, lng: 100.5606, icon: "📜", histYear: "1874", theme: "英國人跟海盜在船上簽約", story: "英國總督為了平息霹靂州的王位內戰與華人黑幫火拼，竟然邀請蘇丹跟各路海盜頭目，登上停泊在邦咯島外海的英國軍艦。就在這艘飄搖的船上，簽署了改變馬來西亞歷史的《邦咯條約》。", link: "https://" },
+            { name: "實兆遠, 馬來西亞", lat: 4.2104, lng: 100.6996, icon: "🍜", histYear: "1903", theme: "福州人帶來滿船的福州麵", story: "三百多名福州基督徒被招募來開墾這裡。因為怕吃不慣，他們上船時竟然帶了幾大缸的福州紅酒跟麵條。結果遇到大風浪，紅酒全灑了，到了實兆遠後，只能天天煮糊掉的福州麵充飢。", link: "https://" },
+            { name: "怡保, 馬來西亞", lat: 4.5975, lng: 101.0901, icon: "💨", histYear: "1926", theme: "吸鴉片合法的荒唐年代", story: "怡保因為錫礦發大財，成為億萬富翁俱樂部。當時英國殖民政府為了抽稅，竟然讓『合法鴉片館』在市中心四處林立。礦工們早上挖礦，晚上集體躺在館裡吞雲吐霧，造就了最糜爛的黃金歲月。", link: "https://" },
+            { name: "太平, 馬來西亞", lat: 4.8500, lng: 100.7333, icon: "🤝", histYear: "1885", theme: "黑幫打到簽約才改名太平", story: "這裡原本叫拉律，兩大華人黑幫為了採礦權打了三次血腥內戰，死傷無數。最後英國人出面調停，逼兩邊老大坐下來喝茶簽約，為了紀念不打仗了，硬生生把地名改成了『太平』。", link: "https://" },
+            { name: "檳城, 馬來西亞", lat: 5.4141, lng: 100.3288, icon: "💰", histYear: "1786", theme: "萊特艦長把金幣裝進大砲", story: "英國艦長萊特登陸檳城時，叢林太密，工人根本不想砍樹。萊特心生一計，把一大袋銀幣裝進大砲裡，直接對著叢林發射！工人為了撿錢，拼了命地把叢林砍光，順利清出了一塊平地。", link: "https://" },
+            { name: "蘭卡威, 馬來西亞", lat: 6.3500, lng: 99.8000, icon: "🩸", histYear: "1819", theme: "瑪蘇麗被冤死流出白血", story: "絕世美女瑪蘇麗被村長媳婦誣陷通姦，判處死刑。行刑時刀槍不入，最後她拔出家傳匕首自刎，流出的血竟然是白色的！她死前詛咒蘭卡威沒落七代，結果不久後島嶼真的被暹羅軍隊屠殺殆盡。", link: "https://" },
+
+            // 泰國海岸與灣區 (D44-D48)
+            { name: "普吉島, 泰國", lat: 7.8804, lng: 98.3922, icon: "👗", histYear: "1785", theme: "女人穿男裝嚇退緬甸軍", story: "緬甸大軍來襲，普吉島上的男人都出海打仗了。鎮長遺孀兩姐妹急中生智，讓全島的婦女剪短頭髮、穿上男人的軍裝，拿著漆成黑色的椰子樹幹當大砲。緬甸軍一看岸上兵力充足，嚇得直接撤退。", link: "https://" },
+            { name: "素叻他尼, 泰國", lat: 9.1416, lng: 99.3294, icon: "🏳️", histYear: "1941", theme: "只打了幾個小時就投降", story: "二戰時日軍登陸泰國，泰國軍警在海灘上奮勇抵抗，打得不可開交。結果才打了六個小時，曼谷的總理就拍電報來說：『我們已經跟日本結盟了，大家不要打啦！』現場氣氛頓時尷尬到極點。", link: "https://" },
+            { name: "華欣, 泰國", lat: 12.5684, lng: 99.9577, icon: "🔑", histYear: "1928", theme: "國王蓋了行宮卻忘了帶鑰匙", story: "拉瑪七世為了避暑，在這裡建造了絕美的『忘憂宮』。傳說落成那天，國王帶著大批嬪妃風塵僕僕地搭火車抵達，結果發現負責拿大門鑰匙的官員竟然把鑰匙忘在曼谷，一堆皇室成員只能在門口乾等。", link: "https://" },
+            { name: "曼谷, 泰國", lat: 13.7563, lng: 100.5018, icon: "👑", histYear: "1880", theme: "因為規矩太多而淹死的王后", story: "19歲的王后搭船時不慎翻覆。岸邊幾十個侍衛眼睜睜看著她淹死，沒人敢下水救她。因為當時法律嚴格規定：平民絕對禁止觸碰王室身體，違者死刑。這條荒謬的法律害死了王后，隨後被國王廢除。", link: "https://" },
+            { name: "象島, 泰國", lat: 12.0620, lng: 102.2858, icon: "🌫️", histYear: "1941", theme: "互相找不到對方的海戰", story: "二戰期間，法國艦隊來攻擊泰國海軍。結果當天早上海面起了大霧，兩邊的軍艦在象島海域繞來繞去，雷達落後又看不見彼此，最後竟然是在霧中『盲狙』互射，打了一場史上最迷糊的海戰。", link: "https://" },
+
+            // 柬埔寨與越南海岸 (D49-D54)
+            { name: "西哈努克, 柬埔寨", lat: 10.6253, lng: 103.5234, icon: "🚁", histYear: "1975", theme: "紅高棉挾持美船的烏龍", story: "紅色高棉在海上扣押了美國商船馬亞圭斯號。美軍為了面子，立刻派海軍陸戰隊搭直升機去強攻救援。結果打得死傷慘重後才發現，紅高棉早就把船員放了，美軍等於是在跟一座空島瘋狂交火。", link: "https://" },
+            { name: "富國島, 越南", lat: 10.2289, lng: 103.9573, icon: "🏫", histYear: "1953", theme: "國民黨孤軍在島上蓋學校", story: "國共內戰後，三萬名國民黨軍隊退入越南，被法軍繳械軟禁在富國島。這群孤軍在島上沒事做，竟然自己砍樹蓋了中山堂、醫院和學校，硬是把一個荒島變成了擁有完善市政系統的『微型中華民國』。", link: "https://" },
+            { name: "胡志明市, 越南", lat: 10.8231, lng: 106.6297, icon: "🍜", histYear: "1968", theme: "藏在麵條店地下的北越總部", story: "越戰期間，美軍一直在找北越的西貢總指揮部。他們絕對想不到，這個策劃了『春節攻勢』的最高機密總部，竟然就藏在市中心一家生意超好的河粉店地下室，美軍軍官還天天去上面吃麵。", link: "https://" },
+            { name: "芽莊, 越南", lat: 12.2388, lng: 109.1967, icon: "🍾", histYear: "1990", theme: "蘇聯海軍留下滿地伏特加", story: "冷戰結束後，駐紮在芽莊金蘭灣的蘇聯太平洋艦隊準備撤回俄羅斯。因為船裝不下，他們把軍事設備帶走，卻在沙灘和營房裡留下了成千上萬個空伏特加酒瓶，成了當地人最奇特的回收財富。", link: "https://" },
+            { name: "峴港, 越南", lat: 16.0544, lng: 108.2022, icon: "🌺", histYear: "1965", theme: "美軍登陸被送花環的尷尬", story: "美國海軍陸戰隊全副武裝、滿臉殺氣地在峴港海灘進行兩棲登陸，準備迎接激戰。結果一衝上岸，等待他們的不是越共的子彈，而是一群越南少女笑嘻嘻地給他們套上迎賓花環，氣氛尷尬到極點。", link: "https://" },
+            { name: "海防, 越南", lat: 20.8449, lng: 106.6881, icon: "☕", histYear: "1882", theme: "法國人為了喝咖啡炮轟港口", story: "法國遠東艦隊指揮官李維業，因為受不了當地買不到正宗的法國可頌跟好喝的咖啡，竟然以『保護僑民』為藉口，下令軍艦炮轟海防要塞，硬生生打下港口，只為了建立法式生活圈。", link: "https://" },
+
+            // 中國華南海岸與港澳 (D55-D64)
+            { name: "湛江, 中國", lat: 21.2718, lng: 110.3582, icon: "🥖", histYear: "1898", theme: "法國人租借廣州灣只為養生", story: "法國人看到列強都在瓜分中國，也跟風逼清廷租借湛江（當時叫廣州灣）。結果租來之後發現這裡沒什麼戰略價值，反而因為氣候宜人、海鮮好吃，直接把它變成了法國遠東官員的『度假養生村』。", link: "https://" },
+            { name: "江門, 中國", lat: 22.5787, lng: 113.0816, icon: "🏰", histYear: "1920", theme: "把碉樓蓋成羅馬城堡防盜賊", story: "去海外打工發財的華僑回到鄉下，因為怕土匪搶劫，決定蓋堅固的防禦塔。結果他們拿著外國明信片給泥水匠看，最後在廣東農田裡蓋出了一堆結合羅馬穹頂、拜占庭拱門的超魔幻『開平碉樓』。", link: "https://" },
+            { name: "珠海, 中國", lat: 22.2707, lng: 113.5767, icon: "🔥", histYear: "1839", theme: "林則徐銷煙引發的大戰", story: "林則徐在虎門銷毀鴉片後，英國人切斷了珠江口的貿易。雙方在九龍海戰開打，當時清朝水師發射的大砲因為火藥受潮，砲彈竟然在半空中就掉進海裡，英軍看傻了眼，以為中國人在變魔術。", link: "https://" },
+            { name: "深圳, 中國", lat: 22.5431, lng: 114.0579, icon: "📡", histYear: "1979", theme: "為了看香港電視發明超長天線", story: "改革開放初期，深圳人發現只要把天線架得夠高，就能偷看到香港的電視台。於是家家戶戶開始比拼『天線高度』，有人甚至用竹竿把天線綁到十公尺高，就為了看一眼《上海灘》的周潤發。", link: "https://" },
+            { name: "大嶼山, 香港", lat: 22.2612, lng: 113.9461, icon: "🥶", histYear: "1902", theme: "總督蓋避暑別墅卻嫌太冷", story: "英國總督卜力嫌香港夏天太熱，下令在大嶼山的大東山頂蓋了一堆石屋別墅避暑。結果蓋好後他上去住了一晚，被山上的冷風吹到重感冒，從此再也沒去過，這些石屋就這樣荒廢在山頂。", link: "https://" },
+            { name: "九龍寨城, 香港", lat: 22.3320, lng: 114.1880, icon: "🏢", histYear: "1987", theme: "連警察都會迷路的黑暗之城", story: "這是個香港政府不管、英國不管、中國也不管的三不管地帶。裡面違章建築密集到終年不見天日，被稱為黑暗之城。曾有香港皇家警察進去抓犯人，結果在裡面迷路了一整天，最後還是靠犯人帶他們走出來。", link: "https://" },
+            { name: "太平山, 香港", lat: 22.2759, lng: 114.1455, icon: "🔥", histYear: "1894", theme: "因為鼠疫把整個街區燒掉", story: "香港爆發嚴重鼠疫，死亡無數。英國總督為了徹底消毒，做了一個瘋狂的決定：直接把疫情最嚴重的太平山街區華人房屋全部拆毀，然後一把火燒個精光，事後在廢墟上建了個公園。", link: "https://" },
+            { name: "路環, 澳門", lat: 22.1226, lng: 113.5592, icon: "🏴‍☠️", histYear: "1910", theme: "澳葡政府大戰海盜綁匪", story: "一群海盜在路環島綁架了十幾名小學生。澳葡政府大怒，出動了軍艦和砲兵對這個小島進行無差別轟炸，最後硬是把海盜打得抱頭鼠竄。為了紀念，現在路環市中心還有一個『打海盜紀念碑』。", link: "https://" },
+            { name: "氹仔, 澳門", lat: 22.1557, lng: 113.5574, icon: "🤷", histYear: "1974", theme: "革命導致澳督找不到人交接", story: "葡萄牙爆發康乃馨革命，宣布放棄所有海外殖民地。澳門總督興沖沖地跑去跟北京說『澳門還給你們』。結果當時中國正忙，直接回絕說『先放著，我們現在沒空管』，讓澳督一臉錯愕。", link: "https://" },
+            { name: "澳門半島", lat: 22.1987, lng: 113.5439, icon: "💥", histYear: "1622", theme: "神父用大砲一發擊中火藥庫", story: "荷蘭艦隊大舉進攻澳門，葡萄牙守軍被打得節節敗退。大砲台上一位耶穌會神父看不下去，親自點燃大砲盲射了一發。結果這發砲彈竟然如神助般，精準砸中荷蘭軍的火藥桶，引發驚天大爆炸，成功拯救了澳門！", link: "https://" }
+        ];
+
+        const TOTAL_DAYS = tripData.length;
+        let map, routeLine;
+        let markers = [];
+        let simulatedOffsetDays = 0;
+        let currentViewedIndex = -1;
+
+        const MONTHS_EN = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+        const WEEKDAYS = ["星期日 SUNDAY", "星期一 MONDAY", "星期二 TUESDAY", "星期三 WEDNESDAY", "星期四 THURSDAY", "星期五 FRIDAY", "星期六 SATURDAY"];
+
+        // 綁定絕對起始時間：2026年5月2日 00:00:00
+        const ABSOLUTE_START_DATE = new Date('2026-05-02T00:00:00');
+
+        function getReadCities() {
+            return JSON.parse(localStorage.getItem('readCities')) || [];
+        }
+
+        function getCurrentDay() {
+            const now = new Date();
+            now.setDate(now.getDate() + simulatedOffsetDays);
+            now.setHours(0, 0, 0, 0);
+
+            if (now < ABSOLUTE_START_DATE) return 0;
+            const diffTime = now - ABSOLUTE_START_DATE;
+            return Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1;
+        }
+
+        function initMap() {
+            map = L.map('map', { zoomControl: false }).setView([12, 110], 4);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; OpenStreetMap'
+            }).addTo(map);
+
+            const latlngs = tripData.map(loc => [loc.lat, loc.lng]);
+            routeLine = L.polyline(latlngs, { color: '#3B82F6', weight: 2, dashArray: '5, 5', opacity: 0.7 }).addTo(map);
+            map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+
+            updateMapUI();
+        }
+
+        function updateMapUI() {
+            const currentDay = getCurrentDay();
+            const isStarted = currentDay > 0;
+            const readCities = getReadCities();
+
+            if (isStarted) {
+                const progressDay = Math.min(currentDay, TOTAL_DAYS);
+                document.getElementById('status-text').innerText = `Day ${progressDay} / ${TOTAL_DAYS} - 前往 ${tripData[Math.min(progressDay, TOTAL_DAYS) - 1].name.split(',')[0]}`;
+                document.getElementById('progress-bar').style.width = `${(progressDay / TOTAL_DAYS) * 100}%`;
+            } else {
+                document.getElementById('status-text').innerText = `等待出發 (2026/05/02)`;
+            }
+
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+
+            tripData.forEach((loc, index) => {
+                const dayOfNode = index + 1;
+                let statusClass = "marker-locked";
+                let text = dayOfNode;
+                const isRead = readCities.includes(index);
+
+                if (dayOfNode > currentDay) {
+                    statusClass = "marker-locked";
+                    text = dayOfNode;
+                } else if (!isRead) {
+                    statusClass = "marker-unread";
+                    text = "🎁";
+                } else if (dayOfNode === currentDay) {
+                    statusClass = "marker-current";
+                    text = "📍";
+                } else if (dayOfNode === TOTAL_DAYS) {
+                    statusClass = "marker-destination";
+                    text = "🌟";
+                } else {
+                    statusClass = "marker-unlocked";
+                    text = "✓";
+                }
+
+                const customIcon = L.divIcon({
+                    className: '',
+                    html: `<div class="custom-marker ${statusClass}" style="width:24px; height:24px; font-size:11px;">${text}</div>`,
+                    iconSize: [24, 24],
+                    iconAnchor: [12, 12]
+                });
+
+                const marker = L.marker([loc.lat, loc.lng], { icon: customIcon }).addTo(map);
+                marker.on('click', () => openModalAtIndex(index, false));
+                markers.push(marker);
+            });
+
+            if (currentDay >= TOTAL_DAYS && !localStorage.getItem('congratsShown')) {
+                setTimeout(() => {
+                    showCongratsModal();
+                    localStorage.setItem('congratsShown', 'true');
+                }, 1000);
+            }
+        }
+
+        function dismissWelcome() {
+            const welcomeScreen = document.getElementById('welcome-screen');
+            welcomeScreen.classList.add('opacity-0', 'pointer-events-none');
+            setTimeout(() => welcomeScreen.style.display = 'none', 300);
+
+            initAudio();
+            playClick();
+
+            if (getCurrentDay() === 0) {
+                alert("旅程將於 2026年5月2日 正式開始！你現在可以先滑動地圖偷看未來的路線。");
+            }
+        }
+
+        function openModalAtIndex(index, isPageTurn = false) {
+            currentViewedIndex = index;
+            const currentDay = getCurrentDay();
+            const dayOfNode = index + 1;
+            const loc = tripData[index];
+            const modal = document.getElementById('info-modal');
+
+            const domYear = document.getElementById('modal-year');
+            const domTitle = document.getElementById('modal-title');
+            const domIcon = document.getElementById('modal-icon');
+            const domDesc = document.getElementById('modal-desc');
+            const domDateNum = document.getElementById('modal-date-num');
+            const domWeekday = document.getElementById('modal-weekday');
+            const domLunar = document.getElementById('modal-lunar');
+            const domMonthNum = document.getElementById('modal-month-num');
+            const domMonthEn = document.getElementById('modal-month-en');
+            const domDayBadge = document.getElementById('modal-day-badge');
+
+            const domSourceLink = document.getElementById('modal-source-link');
+
+            let targetDate = new Date(ABSOLUTE_START_DATE);
+            targetDate.setDate(targetDate.getDate() + (dayOfNode - 1));
+            const month = targetDate.getMonth() + 1;
+            const date = targetDate.getDate();
+            const dayOfWeek = targetDate.getDay();
+
+            domDateNum.innerText = date.toString().padStart(2, '0');
+            domMonthNum.innerText = month.toString().padStart(2, '0');
+            domMonthEn.innerText = MONTHS_EN[month - 1];
+            domWeekday.innerText = WEEKDAYS[dayOfWeek];
+
+            let isNewlyRead = false;
+
+            if (dayOfNode <= currentDay) {
+                let readList = getReadCities();
+                if (!readList.includes(index)) {
+                    readList.push(index);
+                    localStorage.setItem('readCities', JSON.stringify(readList));
+                    isNewlyRead = true;
+                    updateMapUI();
+                }
+
+                domYear.innerText = loc.histYear;
+                domDayBadge.innerText = `歷史檔案 / 第 ${dayOfNode} 天`;
+                domDayBadge.className = "bg-[#E8E8E2] px-2 text-xs text-[#967738] font-bold";
+                domTitle.innerText = loc.theme;
+                domIcon.innerText = loc.icon;
+                domDesc.innerHTML = loc.story;
+                domLunar.innerText = `旅程 第 ${dayOfNode} 天 - ${loc.name}`;
+
+                // 參考資料無論有無連結都不隱藏，沒有的話給予佔位連結
+                domSourceLink.href = loc.link ? loc.link : "https://";
+                domSourceLink.style.display = "inline-flex";
+
+            } else {
+                domYear.innerText = "----";
+                domDayBadge.innerText = "尚未抵達";
+                domDayBadge.className = "bg-[#E8E8E2] px-2 text-xs text-gray-400 font-bold";
+                domTitle.innerText = loc.name.split(',')[0] + " (鎖定中)";
+                domIcon.innerText = "⏳";
+
+                const daysLeft = dayOfNode - currentDay;
+                let waitText = currentDay === 0 ? "旅程尚未開始" : `還要再等 <b>${daysLeft}</b> 天`;
+
+                domDesc.innerHTML = `<div class="text-center mt-10 text-gray-400">
+                    <p class="text-lg mb-4">這個城市的歷史檔案尚未解鎖</p>
+                    <p>旅行是一步一腳印的。<br>${waitText}，我們才會抵達這裡。<br>耐心等待吧！</p>
+                    </div>`;
+                domLunar.innerText = `等待中...`;
+
+                // 未解鎖時不顯示參考連結
+                domSourceLink.style.display = "none";
+            }
+
+            // 無論是否解鎖，皆依行為播放音效
+            if (isPageTurn) {
+                playPageFlip();
+            } else if (isNewlyRead) {
+                playChime();
+            } else {
+                playClick();
+            }
+
+            // 已經移除了原本更新按鈕顯示狀態的程式碼
+
+            if (modal.style.display !== "flex") {
+                modal.style.display = "flex";
+                setTimeout(() => {
+                    modal.classList.remove('opacity-0', 'pointer-events-none');
+                    document.getElementById('modal-content-box').classList.remove('scale-95');
+                    document.getElementById('modal-content-box').classList.add('scale-100');
+                }, 10);
+            }
+
+            setTimeout(() => {
+                const scrollArea = document.getElementById('modal-scroll-area');
+                if (scrollArea) scrollArea.scrollTop = 0;
+            }, 10);
+        }
+
+        function prevDay() {
+            if (currentViewedIndex > 0) openModalAtIndex(currentViewedIndex - 1, true);
+        }
+
+        function nextDay() {
+            if (currentViewedIndex < TOTAL_DAYS - 1) openModalAtIndex(currentViewedIndex + 1, true);
+        }
+
+        // 新增：處理日曆卡片的點擊事件，實現左右三分之一翻頁
+        function handleModalClick(event) {
+            // 若點擊的是按鈕或連結 (例如：右上角關閉按鈕、參考資料連結)，則不觸發翻頁
+            if (event.target.closest('button') || event.target.closest('a')) {
+                return;
+            }
+
+            const box = document.getElementById('modal-content-box');
+            const rect = box.getBoundingClientRect();
+            // 計算點擊位置相對於卡片左側的距離
+            const clickX = event.clientX - rect.left;
+
+            // 左側 1/3
+            if (clickX < rect.width / 3) {
+                prevDay();
+            }
+            // 右側 1/3
+            else if (clickX > rect.width * (2 / 3)) {
+                nextDay();
+            }
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('info-modal');
+            playClick();
+            modal.classList.add('opacity-0', 'pointer-events-none');
+            document.getElementById('modal-content-box').classList.remove('scale-100');
+            document.getElementById('modal-content-box').classList.add('scale-95');
+            setTimeout(() => { modal.style.display = "none"; }, 300);
+        }
+
+        function showCongratsModal() {
+            const modal = document.getElementById('congrats-modal');
+            modal.style.display = "flex";
+            setTimeout(() => {
+                modal.classList.remove('opacity-0', 'pointer-events-none');
+            }, 10);
+        }
+
+        function closeCongratsModal() {
+            const modal = document.getElementById('congrats-modal');
+            modal.classList.add('opacity-0', 'pointer-events-none');
+            setTimeout(() => { modal.style.display = "none"; }, 500);
+        }
+
+        function simulateAddDay() {
+            simulatedOffsetDays += 1;
+            updateMapUI();
+        }
+
+        function resetApp() {
+            localStorage.removeItem('congratsShown');
+            localStorage.removeItem('readCities');
+            simulatedOffsetDays = 0;
+            updateMapUI();
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initMap);
+        } else {
+            initMap();
+        }
+    </script>
+</body>
+
+</html>
